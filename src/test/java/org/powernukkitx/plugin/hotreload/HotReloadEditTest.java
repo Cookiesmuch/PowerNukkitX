@@ -112,6 +112,19 @@ class HotReloadEditTest {
         Assertions.assertEquals("1", version(loaded));
     }
 
+    @Test
+    @DisplayName("reloadAll skips the internal plugin and never aborts on it")
+    void reloadAllSkipsInternalPlugin() throws Exception {
+        Plugin first = pluginManager.loadPlugin(jar);
+        pluginManager.enablePlugin(first);
+        pluginManager.getPlugins().put("PowerNukkitX", org.powernukkitx.plugin.InternalPlugin.INSTANCE);
+
+        writeJar("2", 0);
+        Assertions.assertEquals(1, manager.reloadAll(), "only the probe plugin is reloaded");
+        Assertions.assertEquals("2", version(pluginManager.getPlugins().get(NAME)));
+        pluginManager.getPlugins().remove("PowerNukkitX");
+    }
+
     private static String version(Plugin plugin) throws Exception {
         return (String) plugin.getClass().getMethod("version").invoke(null);
     }

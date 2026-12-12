@@ -6,6 +6,7 @@ import org.powernukkitx.event.plugin.PluginReloadEvent;
 import org.powernukkitx.network.process.PlayerSessionHolder;
 import org.powernukkitx.plugin.JavaPluginLoader;
 import org.powernukkitx.plugin.HotReloadable;
+import org.powernukkitx.plugin.InternalPlugin;
 import org.powernukkitx.plugin.Plugin;
 import org.powernukkitx.plugin.PluginManager;
 import org.powernukkitx.scheduler.TaskHandler;
@@ -104,8 +105,15 @@ public final class HotReloadManager {
     public int reloadAll() {
         int count = 0;
         for (Plugin plugin : new java.util.ArrayList<>(pluginManager.getPlugins().values())) {
-            if (reloadPlugin(plugin)) {
-                count++;
+            if (plugin == InternalPlugin.INSTANCE || plugin.getFile() == null) {
+                continue;
+            }
+            try {
+                if (reloadPlugin(plugin)) {
+                    count++;
+                }
+            } catch (RuntimeException e) {
+                log.error("Hot reload of {} failed; the other plugins are still reloaded", plugin.getDescription().getName(), e);
             }
         }
         return count;
@@ -155,7 +163,8 @@ public final class HotReloadManager {
 
     /** Main thread only. Reloads one plugin in place. */
     boolean reloadPlugin(Plugin plugin) {
-        if (!(plugin.getPluginLoader() instanceof JavaPluginLoader)) {
+        if (plugin == InternalPlugin.INSTANCE || plugin.getFile() == null
+                || !(plugin.getPluginLoader() instanceof JavaPluginLoader)) {
             return false;
         }
         String name = plugin.getDescription().getName();
