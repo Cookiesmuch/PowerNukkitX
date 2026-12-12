@@ -131,6 +131,28 @@ public final class HotReloadManager {
         return true;
     }
 
+    /**
+     * Sends every online player a transfer to this server, so their client reconnects and receives the current
+     * block palette at login. The address the client uses is {@code -Dpnx.hotreload.transferHost} when set,
+     * otherwise the server's configured IP. A wildcard bind address cannot be used, so that case is logged and
+     * skipped rather than sending a transfer the client cannot follow.
+     */
+    private void transferPlayersToSelf() {
+        String host = System.getProperty("pnx.hotreload.transferHost", server.getIp());
+        if (host == null || host.isBlank() || host.equals("0.0.0.0") || host.equals("::")) {
+            log.error("Hot reload cannot transfer players: set -Dpnx.hotreload.transferHost to the address clients use");
+            return;
+        }
+        try {
+            java.net.InetSocketAddress address = new java.net.InetSocketAddress(host, server.getPort());
+            for (var online : server.getOnlinePlayers().values()) {
+                online.transfer(address);
+            }
+        } catch (RuntimeException e) {
+            log.error("Hot reload could not transfer players to {}:{}", host, server.getPort(), e);
+        }
+    }
+
     /** Main thread only. Reloads one plugin in place. */
     boolean reloadPlugin(Plugin plugin) {
         if (!(plugin.getPluginLoader() instanceof JavaPluginLoader)) {
@@ -184,11 +206,9 @@ public final class HotReloadManager {
             PlayerSessionHolder.resyncCustomRegistries(online);
         }
         if (RebindContext.consumePaletteChanged()) {
-            // Bedrock sends the block palette once, at login. Clients must reconnect to see new block states.
-            log.warn("Hot reload of {} changed block states. Connected players must reconnect to see them.", name);
-            for (var online : server.getOnlinePlayers().values()) {
-                online.sendMessage("A plugin was reloaded with new block states. Reconnect to see them.");
-            }
+            // Bedrock sends the block palette once, at login, so connected clients must reconnect to see new block states.
+            log.warn("Hot reload of {} changed block states. Transferring connected players to this server to reload the palette.", name);
+            transferPlayersToSelf();
         }
         log.info("Hot reload of {} finished, {} live entities and {} inventory items moved to the new version", name, respawned, items);
         return true;
