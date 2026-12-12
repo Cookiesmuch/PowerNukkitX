@@ -154,14 +154,21 @@ public final class HotReloadManager {
             }
         }
 
+        ClassLoader oldLoader = plugin.getPluginClassLoader();
         pluginManager.unloadPlugin(plugin);
 
-        Plugin fresh = pluginManager.loadPlugin(file);
-        if (fresh == null) {
-            log.error("Hot reload of {} failed: the new JAR did not load. The plugin is unloaded.", name);
-            return false;
+        Plugin fresh;
+        RebindContext.begin(name);
+        try {
+            fresh = pluginManager.loadPlugin(file);
+            if (fresh == null) {
+                log.error("Hot reload of {} failed: the new JAR did not load. The plugin is unloaded.", name);
+                return false;
+            }
+            pluginManager.enablePlugin(fresh);
+        } finally {
+            RebindContext.end();
         }
-        pluginManager.enablePlugin(fresh);
 
         if (fresh instanceof HotReloadable hook) {
             try {
@@ -170,7 +177,8 @@ public final class HotReloadManager {
                 log.error("Hot reload of {}: onHotReloadRestore failed, new version runs without its state", name, t);
             }
         }
-        log.info("Hot reload of {} finished", name);
+        int respawned = EntityRespawner.respawnFrom(oldLoader, server);
+        log.info("Hot reload of {} finished, {} live entities moved to the new version", name, respawned);
         return true;
     }
 }

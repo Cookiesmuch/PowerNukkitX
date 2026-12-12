@@ -17,6 +17,7 @@ import org.powernukkitx.level.entity.spawners.*;
 import org.powernukkitx.level.format.IChunk;
 import org.powernukkitx.nbt.tag.CompoundTag;
 import org.powernukkitx.plugin.Plugin;
+import org.powernukkitx.plugin.hotreload.RebindContext;
 import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
 import it.unimi.dsi.fastutil.ints.IntCollection;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -500,6 +501,11 @@ public class EntityRegistry implements EntityID, IRegistry<EntityRegistry.Entity
                 throw new RegisterException("This class does not implement the CustomEntity interface and cannot be registered as a custom entity!");
             }
 
+            if (RebindContext.isRebinding(plugin)) {
+                rebindCustomEntity(plugin, value);
+                return;
+            }
+
             FastMemberLoader memberLoader = fastMemberLoaderCache.computeIfAbsent(plugin.getName(), p -> new FastMemberLoader(plugin.getPluginClassLoader()));
             CustomEntityDefinition def = resolveDefinitionFromClass(value);
 
@@ -556,6 +562,49 @@ public class EntityRegistry implements EntityID, IRegistry<EntityRegistry.Entity
         if (def.hasSpawnEgg()) {
             Registries.ITEM.registerSpawnEgg(id + "_spawn_egg");
         }
+    }
+
+    /**
+     * Applies an edited custom entity during a hot reload. An identifier that is already registered keeps its
+     * runtime id, gets the new class and factory, and gets the new definition. A new identifier is registered
+     * as usual. Clients get the updated identifier list from {@code PlayerSessionHolder}'s resync, so no rejoin
+     * is needed for entity changes.
+     *
+     * @param plugin the plugin being hot reloaded, whose new version provides the class
+     * @param value  the class from the new version
+     * @throws RegisterException if the class cannot be built
+     */
+    private void rebindCustomEntity(Plugin plugin, Class<? extends Entity> value) throws RegisterException {
+        CustomEntityDefinition def = resolveDefinitionFromClass(value);
+        if (!CLASS.containsKey(def.id())) {
+            // A new identifier in the edited plugin: register it the normal way.
+            FastMemberLoader loader = fastMemberLoaderCache.computeIfAbsent(plugin.getName(), p -> new FastMemberLoader(plugin.getPluginClassLoader()));
+            try {
+                FastConstructor<? extends Entity> ctor = FastConstructor.create(value.getConstructor(IChunk.class, CompoundTag.class), loader, false);
+                registerCustomEntityDefinition(def, value, (chunk, nbt) -> (Entity) ctor.invoke(chunk, nbt));
+            } catch (NoSuchMethodException e) {
+                throw new RegisterException("The entity class " + value.getSimpleName() + " must have a constructor with parameters (IChunk, CompoundTag)!", e);
+            }
+            return;
+        }
+
+        fastMemberLoaderCache.remove(plugin.getName());
+        FastMemberLoader loader = fastMemberLoaderCache.computeIfAbsent(plugin.getName(), p -> new FastMemberLoader(plugin.getPluginClassLoader()));
+        try {
+            FastConstructor<? extends Entity> ctor = FastConstructor.create(value.getConstructor(IChunk.class, CompoundTag.class), loader, false);
+            CLASS.put(def.id(), value);
+            FAST_NEW.put(def.id(), (chunk, nbt) -> (Entity) ctor.invoke(chunk, nbt));
+        } catch (NoSuchMethodException e) {
+            throw new RegisterException("The entity class " + value.getSimpleName() + " must have a constructor with parameters (IChunk, CompoundTag)!", e);
+        }
+
+        int rid = ID2RID.getInt(def.id());
+        EntityDefinition updated = new EntityDefinition(def.id(), def.eid(), rid, def.hasSpawnEgg(), def.isSummonable());
+        DEFINITIONS.put(def.id(), updated);
+        CUSTOM_ENTITY_DEFINITIONS.removeIf(d -> d.id().equals(def.id()));
+        CUSTOM_ENTITY_DEFINITIONS.add(updated);
+        CUSTOM_ENTITY_DEFINITION_MAP.put(def.id(), def);
+        rebuildTag();
     }
 
     private static final String[] PREFERRED_METHODS = {"definition", "getDefinition"};
