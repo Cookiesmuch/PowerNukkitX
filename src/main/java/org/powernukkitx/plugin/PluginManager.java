@@ -1,7 +1,9 @@
 package org.powernukkitx.plugin;
 
 import org.powernukkitx.Server;
+import org.powernukkitx.command.Command;
 import org.powernukkitx.command.PluginCommand;
+import org.powernukkitx.command.PluginIdentifiableCommand;
 import org.powernukkitx.command.SimpleCommandMap;
 import org.powernukkitx.event.Event;
 import org.powernukkitx.event.EventHandler;
@@ -717,6 +719,58 @@ public class PluginManager {
         }
     }
 
+    /**
+     * Fully unloads a plugin: disables it, unregisters the commands it owns, forgets its
+     * classes and closes its class loader. Afterwards the plugin is no longer in
+     * {@link #getPlugins()}, and its JAR file can be replaced or deleted.
+     * <p>
+     * Custom registry content (entities, blocks, items, recipes, generators) is not removed,
+     * because the registries have no unregister API. A plugin that registered such content
+     * must be restarted to load a new version of it.
+     *
+     * @param plugin the plugin to unload
+     * @throws UnsupportedOperationException if asked to unload the internal plugin
+     */
+    public void unloadPlugin(Plugin plugin) {
+        if (plugin == null) return;
+        if (InternalPlugin.INSTANCE == plugin) {
+            throw new UnsupportedOperationException("The PowerNukkitX Internal plugin can't be unloaded.");
+        }
+
+        String name = plugin.getDescription().getName();
+
+        this.disablePlugin(plugin);
+        this.unregisterPluginCommands(plugin);
+        this.getPlugins().remove(name);
+
+        if (plugin.getPluginLoader() instanceof JavaPluginLoader javaLoader) {
+            javaLoader.releaseClassLoader(name);
+        }
+        this.handlerListCache.clear();
+    }
+
+    /**
+     * Unregisters every command owned by the plugin, including aliases, so that a reloaded
+     * plugin can register its commands again without clashing with the old ones.
+     */
+    private void unregisterPluginCommands(Plugin plugin) {
+        List<String> owned = new ArrayList<>();
+        for (Map.Entry<String, Command> entry : this.commandMap.getCommands().entrySet()) {
+            if (entry.getValue() instanceof PluginIdentifiableCommand owner && owner.getPlugin() == plugin) {
+                owned.add(entry.getKey());
+            }
+        }
+        if (!owned.isEmpty()) {
+            this.commandMap.unregister(owned.toArray(String[]::new));
+        }
+    }
+
+    /**
+     * Reloads a plugin from its JAR file by unloading it and loading the file again.
+     * The new version of the plugin runs its own classes, not the ones from the old JAR.
+     *
+     * @param plugin the plugin to reload
+     */
     public void reloadPlugin(Plugin plugin) {
         if (plugin == null) return;
 
@@ -727,10 +781,14 @@ public class PluginManager {
 
         server.getLogger().info("Reloading plugin: " + plugin.getName());
 
-        this.disablePlugin(plugin);
-        this.getPlugins().remove(plugin.getDescription().getName());
+        File file = plugin.getFile();
+        this.unloadPlugin(plugin);
 
-        Plugin loadedPlugin = this.loadPlugin(plugin.getFile());
+        Plugin loadedPlugin = this.loadPlugin(file);
+        if (loadedPlugin == null) {
+            log.error("Reload of plugin {} failed: the JAR could not be loaded again", plugin.getName());
+            return;
+        }
         this.enablePlugin(loadedPlugin);
     }
 }

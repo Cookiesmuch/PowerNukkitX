@@ -273,4 +273,26 @@ public class JavaPluginLoader implements PluginLoader {
     private void removeClass(String name) {
         classes.remove(name);
     }
+
+    /**
+     * Forgets every class defined by the named plugin's class loader and closes that loader,
+     * releasing the plugin JAR file handle. Must run after the plugin has been disabled.
+     * <p>
+     * Without this, classes stay in the global cache, so a reloaded JAR would silently get the
+     * old classes back.
+     *
+     * @param pluginName the plugin name, as in its description
+     */
+    void releaseClassLoader(String pluginName) {
+        PluginClassLoader loader = this.classLoaders.remove(pluginName);
+        if (loader == null) {
+            return;
+        }
+        this.classes.values().removeIf(clazz -> clazz.getClassLoader() == loader);
+        try {
+            loader.close();
+        } catch (IOException e) {
+            log.warn("Failed to close the class loader of plugin {}", pluginName, e);
+        }
+    }
 }
