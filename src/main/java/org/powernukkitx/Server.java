@@ -215,6 +215,7 @@ public class Server {
     private boolean hasStopped = false;
     private final AtomicBoolean hasBeforeStopped = new AtomicBoolean(false);
     private PluginManager pluginManager;
+    private org.powernukkitx.plugin.hotreload.HotReloadManager hotReload;
     private ServerScheduler scheduler;
     /**
      * A tick counter that records the number of ticks the server has passed.
@@ -1083,7 +1084,22 @@ public class Server {
         this.enablePlugins(PluginLoadOrder.POSTWORLD);
         CreativeGroupsRegistry.register();
         this.warmLoginPackets();
+        this.startHotReload();
         this.network.setState(NetworkState.STARTED);
+    }
+
+    /**
+     * Starts live plugin hot reload when the JVM was started with {@code -Dpnx.hotreload=true}.
+     * The watched folder is the plugins folder. {@code -Dpnx.hotreload.stableMillis} sets how long a JAR
+     * must stay unchanged before it is reloaded; the default is 2000.
+     */
+    private void startHotReload() {
+        if (!Boolean.getBoolean("pnx.hotreload")) {
+            return;
+        }
+        long stable = Long.getLong("pnx.hotreload.stableMillis", 2000L);
+        this.hotReload = new org.powernukkitx.plugin.hotreload.HotReloadManager(this, new File(this.getPluginPath()), stable);
+        this.hotReload.start();
     }
 
     /**
