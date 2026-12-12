@@ -65,6 +65,7 @@ import org.powernukkitx.item.ItemBlock;
 import org.powernukkitx.level.Level;
 import org.powernukkitx.nbt.tag.CompoundTag;
 import org.powernukkitx.plugin.Plugin;
+import org.powernukkitx.plugin.hotreload.RebindContext;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
@@ -1663,12 +1664,21 @@ public final class BlockRegistry implements BlockID, IRegistry<String, Block, Cl
                         "        return PROPERTIES;\n" +
                         "    } in this class!");
             }
+            if (RebindContext.isRebinding(plugin)) {
+                fastMemberLoaderCache.remove(plugin.getName());
+            }
             FastMemberLoader memberLoader = fastMemberLoaderCache.computeIfAbsent(plugin.getName(), p -> new FastMemberLoader(plugin.getPluginClassLoader()));
             FastConstructor<? extends Block> c = FastConstructor.create(value.getConstructor(BlockState.class), memberLoader, false);
             if (!CustomBlock.class.isAssignableFrom(value)) {
                 throw new RegisterException("Register Error: Must implement the CustomBlock interface!");
             }
             CustomBlock customBlock = (CustomBlock) c.invoke((Object) null);
+            if (RebindContext.isRebinding(plugin) && CACHE_CONSTRUCTORS.containsKey(blockProperties.getIdentifier())) {
+                if (rebindCustomBlockDefinition(plugin, customBlock, blockProperties, state -> (Block) c.invoke(state))) {
+                    RebindContext.markPaletteChanged();
+                }
+                return;
+            }
             registerCustomBlockDefinition(plugin, customBlock, blockProperties, state -> (Block) c.invoke(state));
         } catch (NoSuchFieldException | IllegalAccessException | NoSuchMethodException e) {
             throw new RegisterException(e);
@@ -1737,6 +1747,38 @@ public final class BlockRegistry implements BlockID, IRegistry<String, Block, Cl
             CACHE_CONSTRUCTORS_BY_HASH.putIfAbsent(state.blockStateHash(), factory);
         }
         registerAliases(key, prototype.toBlock());
+    }
+
+    /**
+     * Applies an edited custom block during a hot reload. When the block keeps the same states and the same
+     * definition, only its behaviour changes: the factory is swapped and the connected clients keep the palette
+     * they have. When the states or the definition changed, the server applies the change, but clients only see
+     * it after they reconnect, because Bedrock sends the block palette once, at login. The returned flag tells the
+     * caller that a reconnect is needed.
+     *
+     * @return true when the palette changed and connected clients need to rejoin to see it
+     */
+    public boolean rebindCustomBlockDefinition(@NotNull Plugin plugin, @NotNull CustomBlock prototype,
+                                               @NotNull BlockProperties blockProperties,
+                                               @NotNull BlockFactory factory) throws RegisterException {
+        String key = blockProperties.getIdentifier();
+        CustomBlockDefinition oldDef = CUSTOM_BLOCK_DEFINITION_BY_ID.get(prototype.getId());
+        CustomBlockDefinition newDef = prototype.getDefinition();
+        BlockProperties oldProperties = PROPERTIES.get(key);
+        boolean paletteChanged = oldDef == null || oldProperties == null
+                || !oldDef.nbt().equals(newDef.nbt())
+                || !oldProperties.getSpecialValueMap().keySet().equals(blockProperties.getSpecialValueMap().keySet());
+
+        CACHE_CONSTRUCTORS.put(key, factory);
+        for (BlockState state : blockProperties.getSpecialValueMap().values()) {
+            CACHE_CONSTRUCTORS_BY_HASH.put(state.blockStateHash(), factory);
+        }
+        PROPERTIES.put(key, blockProperties);
+        CUSTOM_BLOCK_DEFINITION_BY_ID.put(prototype.getId(), newDef);
+        List<CustomBlockDefinition> owned = CUSTOM_BLOCK_DEFINITIONS.computeIfAbsent(plugin, p -> new ArrayList<>());
+        owned.removeIf(d -> d.getRuntimeId() == newDef.getRuntimeId());
+        owned.add(newDef);
+        return paletteChanged;
     }
 
     @UnmodifiableView

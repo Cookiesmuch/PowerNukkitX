@@ -3,6 +3,7 @@ package org.powernukkitx.plugin.hotreload;
 import org.powernukkitx.Server;
 import org.powernukkitx.command.HotReloadCommand;
 import org.powernukkitx.event.plugin.PluginReloadEvent;
+import org.powernukkitx.network.process.PlayerSessionHolder;
 import org.powernukkitx.plugin.JavaPluginLoader;
 import org.powernukkitx.plugin.HotReloadable;
 import org.powernukkitx.plugin.Plugin;
@@ -178,7 +179,18 @@ public final class HotReloadManager {
             }
         }
         int respawned = EntityRespawner.respawnFrom(oldLoader, server);
-        log.info("Hot reload of {} finished, {} live entities moved to the new version", name, respawned);
+        int items = ItemRespawner.respawnFrom(oldLoader, server);
+        for (var online : server.getOnlinePlayers().values()) {
+            PlayerSessionHolder.resyncCustomRegistries(online);
+        }
+        if (RebindContext.consumePaletteChanged()) {
+            // Bedrock sends the block palette once, at login. Clients must reconnect to see new block states.
+            log.warn("Hot reload of {} changed block states. Connected players must reconnect to see them.", name);
+            for (var online : server.getOnlinePlayers().values()) {
+                online.sendMessage("A plugin was reloaded with new block states. Reconnect to see them.");
+            }
+        }
+        log.info("Hot reload of {} finished, {} live entities and {} inventory items moved to the new version", name, respawned, items);
         return true;
     }
 }

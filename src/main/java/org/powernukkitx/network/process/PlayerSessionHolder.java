@@ -917,6 +917,21 @@ public class PlayerSessionHolder {
     }
 
     /**
+     * Sends the custom content that a hot reload may have changed to one player: the entity identifiers, the
+     * item definitions and the recipes. The packets come from the same caches as at login, so the client gets
+     * the current content without a rejoin.
+     *
+     * @param player the online player to resync
+     */
+    public static void resyncCustomRegistries(Player player) {
+        for (StaticPacket packet : new StaticPacket[]{StaticPacket.ACTOR_IDENTIFIERS, StaticPacket.ITEM_REGISTRY, StaticPacket.CRAFTING_DATA}) {
+            if (!trySendEncoded(player, packet)) {
+                player.sendPacketImmediately(packet.packet.get());
+            }
+        }
+    }
+
+    /**
      * Sends a packet that is the same for every player, from its {@link EncodedPacketCache} when
      * nothing can change it on the way out, and the regular way otherwise.
      */

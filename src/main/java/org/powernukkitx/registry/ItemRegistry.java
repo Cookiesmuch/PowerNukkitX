@@ -16,6 +16,7 @@ import org.powernukkitx.item.tools.copper.ItemCopperShovel;
 import org.powernukkitx.item.tools.copper.ItemCopperSword;
 import org.powernukkitx.nbt.tag.CompoundTag;
 import org.powernukkitx.plugin.Plugin;
+import org.powernukkitx.plugin.hotreload.RebindContext;
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectSet;
@@ -896,10 +897,17 @@ public final class ItemRegistry implements ItemID, IRegistry<String, Item, Class
                 throw new RegisterException("This class does not implement the CustomItem interface and cannot be registered as a custom item!");
             }
 
+            if (RebindContext.isRebinding(plugin)) {
+                fastMemberLoaderCache.remove(plugin.getName());
+            }
             FastMemberLoader memberLoader = fastMemberLoaderCache.computeIfAbsent(plugin.getName(), p -> new FastMemberLoader(plugin.getPluginClassLoader()));
             FastConstructor<? extends Item> c = FastConstructor.create(value.getConstructor(), memberLoader, false);
 
             CustomItem customItem = (CustomItem) c.invoke((Object) null);
+            if (RebindContext.isRebinding(plugin) && CACHE_CONSTRUCTORS.containsKey(customItem.getDefinition().identifier())) {
+                rebindCustomItemDefinition(customItem, () -> (Item) c.invoke());
+                return;
+            }
             registerCustomItemDefinition(customItem, () -> (Item) c.invoke());
         } catch (NoSuchMethodException e) {
             throw new RegisterException(e);
@@ -920,6 +928,27 @@ public final class ItemRegistry implements ItemID, IRegistry<String, Item, Class
      * @param factory   creates new instances of this item
      * @throws RegisterException when the definition's identifier is already registered
      */
+    /**
+     * Applies an edited custom item during a hot reload. The identifier keeps its runtime id, so clients
+     * need no palette change. The item definition (components) and the factory are updated, and a
+     * definition resync is triggered for connected players. An edit that changes the runtime id needs a
+     * restart, because the client palette is keyed by it.
+     *
+     * @throws RegisterException if the runtime id changed
+     */
+    private void rebindCustomItemDefinition(@NotNull CustomItem prototype, @NotNull ItemFactory factory) throws RegisterException {
+        CustomItemDefinition def = prototype.getDefinition();
+        String key = def.identifier();
+        CustomItemDefinition old = CUSTOM_ITEM_DEFINITIONS.get(key);
+        if (old != null && old.getRuntimeId() != def.getRuntimeId()) {
+            throw new RegisterException("Cannot hot reload item " + key + ": its runtime id changed from "
+                    + old.getRuntimeId() + " to " + def.getRuntimeId() + ". Restart the server to apply it.");
+        }
+        CACHE_CONSTRUCTORS.put(key, factory);
+        CUSTOM_ITEM_DEFINITIONS.put(key, def);
+        CUSTOM_ITEM_DEFINITION_CHANGES.incrementAndGet();
+    }
+
     public void registerCustomItemDefinition(@NotNull CustomItem prototype, @NotNull ItemFactory factory) throws RegisterException {
         CustomItemDefinition def = prototype.getDefinition();
         String key = def.identifier();

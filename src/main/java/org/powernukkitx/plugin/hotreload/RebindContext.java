@@ -12,6 +12,7 @@ import org.powernukkitx.plugin.Plugin;
 public final class RebindContext {
 
     private static String plugin;
+    private static boolean paletteChanged;
 
     private RebindContext() {
     }
@@ -24,6 +25,18 @@ public final class RebindContext {
     /** Stops rebinding. */
     public static void end() {
         plugin = null;
+    }
+
+    /** Records that a block palette change was applied, which connected clients see only after a rejoin. */
+    public static void markPaletteChanged() {
+        paletteChanged = true;
+    }
+
+    /** Returns whether a palette change was recorded since the last call, and clears the record. */
+    public static boolean consumePaletteChanged() {
+        boolean was = paletteChanged;
+        paletteChanged = false;
+        return was;
     }
 
     /** True while the given plugin is being hot reloaded. */
